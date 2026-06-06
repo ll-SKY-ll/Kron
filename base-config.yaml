@@ -1,0 +1,21 @@
+# Default message type for sent schedules: m.text or m.notice
+default_msgtype: m.text
+
+# How often (seconds) the scheduler loop checks for due schedules.
+# Cron resolution is effectively bounded by this interval.
+tick_interval: 30
+
+# Max active+inactive schedules per user. 0 = unlimited.
+max_schedules_per_user: 50
+
+# Matrix IDs allowed to manage any schedule and use `!kron list all`.
+# e.g. ["@you:example.org"]
+admin_users: []
+
+# Glob allowlist for who may use the bot at all (any command except help).
+# Empty list = open to everyone (default). Non-empty = only matching MXIDs.
+# Admins always pass regardless of this list. Patterns use shell-style globs:
+#   ["@*:codestorm.net"]            — anyone on your homeserver
+#   ["@alice:example.org", "@bob:example.org"]
+#   ["@trusted:*"]                  — a given localpart on any server
+allowed_users: []

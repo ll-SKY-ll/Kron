@@ -1,0 +1,13 @@
+maubot: 0.1.0
+id: net.codestorm.kronbot
+version: 0.5.0
+license: MIT
+modules:
+- kronbot
+main_class: KronBot
+extra_files:
+- base-config.yaml
+dependencies:
+- croniter
+database: true
+database_type: asyncpg
