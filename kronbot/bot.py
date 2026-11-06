@@ -35,7 +35,7 @@ from mautrix.util.config import BaseProxyConfig, ConfigUpdateHelper
 # unambiguous.
 RESERVED = frozenset(
     {"cron", "once", "html", "list", "info", "rm", "pause", "resume",
-     "label", "msgtype", "help"}
+     "label", "msgtype", "reschedule", "edit", "help"}
 )
 
 HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -625,6 +625,93 @@ class KronBot(Plugin):
         )
         await evt.reply(f"**#{row['id']}** msgtype → `{msgtype}` ✓")
 
+    @kron_handler.subcommand("reschedule", help="Change a schedule's timing")
+    @command.argument("schedule_id")
+    @command.argument("when", pass_raw=True)
+    async def cmd_reschedule(self, evt: MessageEvent, schedule_id: str, when: str) -> None:
+        if not await self._gate(evt):
+            return
+        row, err = await self._resolve(evt, schedule_id)
+        if err:
+            await evt.reply(err)
+            return
+        when = (when or "").strip()
+        now = datetime.now(timezone.utc)
+
+        if row["cron_expr"]:
+            expr, extra, err = self._parse_cron(when)
+            if err:
+                await evt.reply(err)
+                return
+            if extra:
+                await evt.reply(
+                    "Cron schedules take only a cron expression here. "
+                    "Use `!kron edit` to change the message."
+                )
+                return
+            if not croniter.is_valid(expr):
+                await evt.reply(f"Invalid cron: `{expr}`")
+                return
+            # last_run is reset to now so the new expression doesn't fire
+            # immediately for a slot that already passed.
+            await self.database.execute(
+                "UPDATE schedule SET cron_expr=$1, last_run=$2 WHERE id=$3",
+                expr, now.isoformat(), row["id"],
+            )
+            await evt.reply(
+                f"Rescheduled **#{row['id']}** ✓\n"
+                f"Cron: `{expr}`\n"
+                f"Next: `{self._next_run(expr):%Y-%m-%d %H:%M} UTC`"
+            )
+            return
+
+        try:
+            run_at = datetime.fromisoformat(when).replace(tzinfo=timezone.utc)
+        except ValueError:
+            await evt.reply(
+                f"Can't parse `{when}`. One-time schedules take an ISO "
+                "datetime: `2026-03-06T09:00`"
+            )
+            return
+        if run_at <= now:
+            await evt.reply("That's in the past.")
+            return
+        # A fired one-time schedule is inactive; rescheduling re-arms it.
+        await self.database.execute(
+            "UPDATE schedule SET run_at=$1, active=true WHERE id=$2",
+            run_at.isoformat(), row["id"],
+        )
+        rearmed = "" if row["active"] else " (re-activated)"
+        await evt.reply(
+            f"Rescheduled **#{row['id']}** ✓{rearmed}\n"
+            f"Fires: `{run_at:%Y-%m-%d %H:%M} UTC`"
+        )
+
+    @kron_handler.subcommand("edit", help="Change a schedule's message")
+    @command.argument("schedule_id")
+    @command.argument("message", pass_raw=True)
+    async def cmd_edit(self, evt: MessageEvent, schedule_id: str, message: str) -> None:
+        if not await self._gate(evt):
+            return
+        row, err = await self._resolve(evt, schedule_id)
+        if err:
+            await evt.reply(err)
+            return
+        message = (message or "").strip()
+        if not message:
+            await evt.reply("Need a message to send.")
+            return
+        if row["format"] and row["formatted_body"]:
+            await self.database.execute(
+                "UPDATE schedule SET message=$1, formatted_body=$2 WHERE id=$3",
+                HTML_TAG_RE.sub("", message), message, row["id"],
+            )
+        else:
+            await self.database.execute(
+                "UPDATE schedule SET message=$1 WHERE id=$2", message, row["id"]
+            )
+        await evt.reply(f"Edited **#{row['id']}** ✓\nMessage: `{message[:80]}`")
+
     @kron_handler.subcommand("help", help="Show usage")
     async def cmd_help(self, evt: MessageEvent) -> None:
         await evt.reply(self._help_text())
@@ -650,6 +737,8 @@ class KronBot(Plugin):
             "`!kron info <id>` / `!kron rm <id>`\n"
             "`!kron pause <id>` / `!kron resume <id>`\n"
             "`!kron label <id> <text>`\n"
+            "`!kron reschedule <id> <cron|ISO_datetime>`\n"
+            "`!kron edit <id> <message>`\n"
             "`!kron msgtype <id> m.text|m.notice`\n\n"
             "**Cron:** `min hour dom month dow`\n"
             "`*/5 * * * *` = every 5 min, `0 9 * * 1-5` = weekdays 9am UTC"
